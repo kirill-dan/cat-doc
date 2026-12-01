@@ -2,6 +2,12 @@
 
 This changelog follows the application version in the root `VERSION` file. Dates below are commit dates, not release publication dates.
 
+## 0.2.2
+
+### 2026-12-01
+
+- Improved local startup by waiting for backend readiness and stopping processes that occupy the configured backend port.
+
 ## 0.2.1
 
 ### 2026-12-01
