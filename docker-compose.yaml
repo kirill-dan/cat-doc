@@ -1,0 +1,27 @@
+services:
+  cat-doc:
+    build: .
+    image: cat-doc:local
+    environment:
+      CATDOC_ADDRESS: :8088
+      KROKI_URL: http://kroki:8000
+    ports:
+      - "${CATDOC_BACKEND_PORT:-8088}:8088"
+    depends_on:
+      - kroki
+    restart: unless-stopped
+
+  kroki:
+    image: yuzutech/kroki
+    ports:
+      - "127.0.0.1:${KROKI_PORT:-8800}:8000"
+    environment:
+      KROKI_MERMAID_ENABLED: "true"
+      KROKI_MERMAID_HOST: mermaid
+    depends_on:
+      - kroki-mermaid
+    restart: unless-stopped
+
+  kroki-mermaid:
+    image: yuzutech/kroki-mermaid
+    restart: unless-stopped

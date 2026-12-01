@@ -1,0 +1,39 @@
+{
+  "name": "cat-doc-frontend",
+  "version": "0.2.1",
+  "author": {
+    "name": "Kirill Danilevsky",
+    "email": "k.danilevsky@gmail.com",
+    "url": "https://cleverman.org"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/kirill-dan/cat-doc.git",
+    "directory": "frontend"
+  },
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "vite --host 0.0.0.0",
+    "build": "tsc -b && vite build",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@dagrejs/dagre": "^3.1.4",
+    "@vitejs/plugin-react": "latest",
+    "@xyflow/react": "^13.0.3",
+    "highlight.js": "^11.12.0",
+    "react": "latest",
+    "react-dom": "latest",
+    "react-router-dom": "^7.18.7",
+    "swagger-ui-react": "^5.36.0",
+    "vite": "latest"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "typescript": "latest",
+    "vitest": "^4.1.12"
+  }
+}

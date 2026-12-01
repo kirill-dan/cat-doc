@@ -1,0 +1,22 @@
+frontend/node_modules/**
+frontend/dist/
+frontend/tsconfig.tsbuildinfo
+
+# Local configuration and secrets
+/config.yaml
+.env
+.env.*
+!.env.example
+
+# Local notes and agent instructions
+notes.txt
+AGENTS.md
+CLAUDE.md
+.agents/
+.codex/
+.claude/
+
+# Logs and operating system files
+*.log
+.DS_Store
+Thumbs.db

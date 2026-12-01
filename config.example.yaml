@@ -1,0 +1,4 @@
+documentation: ./documentation
+backend_port: 8088
+frontend_port: 5177
+kroki_url: http://localhost:8800
