@@ -1,6 +1,8 @@
 package docs
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -15,6 +17,33 @@ func TestRenderMarkdownRendersGFMTable(t *testing.T) {
 		if !strings.Contains(string(rendered), expected) {
 			t.Errorf("rendered Markdown does not contain %q: %s", expected, rendered)
 		}
+	}
+}
+
+func TestRenderMarkdownUsesExplicitHeadingID(t *testing.T) {
+	markdown := []byte("### Фактическая сумма {#final-amount}\n")
+	rendered, err := renderMarkdown(markdown)
+	if err != nil {
+		t.Fatalf("renderMarkdown() returned an error: %v", err)
+	}
+	expected := `<h3 id="final-amount">Фактическая сумма</h3>`
+	if !strings.Contains(string(rendered), expected) {
+		t.Errorf("rendered Markdown does not contain %q: %s", expected, rendered)
+	}
+}
+
+func TestPageOutlineUsesExplicitHeadingID(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "page.md"), []byte("# Page\n\n### Фактическая сумма {#final-amount}\n\nText\n"), 0o644); err != nil {
+		t.Fatalf("os.WriteFile() returned an error: %v", err)
+	}
+	outline, err := PageOutline(root, "page.md")
+	if err != nil {
+		t.Fatalf("PageOutline() returned an error: %v", err)
+	}
+	section := outline.Sections[len(outline.Sections)-1]
+	if section.Heading != "Фактическая сумма" || section.Anchor != "final-amount" {
+		t.Errorf("unexpected section heading %q and anchor %q", section.Heading, section.Anchor)
 	}
 }
 

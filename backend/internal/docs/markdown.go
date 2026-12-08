@@ -42,7 +42,7 @@ func renderMarkdown(markdown []byte) ([]byte, error) {
 	})
 	markdownParser := goldmark.New(
 		goldmark.WithExtensions(extension.GFM),
-		goldmark.WithParserOptions(parser.WithAutoHeadingID()),
+		goldmark.WithParserOptions(parser.WithAutoHeadingID(), parser.WithAttribute()),
 		goldmark.WithRendererOptions(goldhtml.WithUnsafe()),
 	)
 	var rendered bytes.Buffer

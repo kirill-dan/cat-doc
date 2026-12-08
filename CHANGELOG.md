@@ -2,6 +2,13 @@
 
 This changelog follows the application version in the root `VERSION` file. Dates below are commit dates, not release publication dates.
 
+## 0.2.3
+
+### 2026-12-08
+
+- Support explicit heading anchors `{#id}` in Markdown pages, the page outline and search.
+- Fixed the catalog tree: a click on the name of a collapsed selected entity expands it again.
+
 ## 0.2.2
 
 ### 2026-12-01

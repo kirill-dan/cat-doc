@@ -37,7 +37,7 @@ func PageOutline(root, relative string) (Outline, error) {
 	source := []byte(content)
 	markdownParser := goldmark.New(
 		goldmark.WithExtensions(extension.GFM),
-		goldmark.WithParserOptions(parser.WithAutoHeadingID()),
+		goldmark.WithParserOptions(parser.WithAutoHeadingID(), parser.WithAttribute()),
 	)
 	document := markdownParser.Parser().Parse(text.NewReader(source))
 

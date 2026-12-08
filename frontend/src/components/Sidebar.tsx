@@ -129,6 +129,19 @@ const Sidebar = ({ entities, selectedEntityRef, open, collapsed, onSelectEntity,
   const toggle = (node: TreeNode, depth: number): void => setTreeState((state) => ({ ...state, [node.key]: !isOpen(node, depth) }));
 
   /**
+   * Removes the saved collapsed state of a node, so that a click on the entity name expands the
+   * node again even when the entity is already selected and the selection does not change.
+   * @param node Tree node.
+   * @returns void
+   */
+  const expand = (node: TreeNode): void => setTreeState((state) => {
+    if (state[node.key] !== false) return state;
+    const next = { ...state };
+    delete next[node.key];
+    return next;
+  });
+
+  /**
    * Renders a tree node and its expanded children.
    * @param node Tree node.
    * @param depth Node depth.
@@ -148,7 +161,7 @@ const Sidebar = ({ entities, selectedEntityRef, open, collapsed, onSelectEntity,
         {entity
           ? <button
             className="tree-label"
-            onClick={() => { setClickedKey(node.key); onSelectEntity(entity); }}
+            onClick={() => { setClickedKey(node.key); if (expandable) expand(node); onSelectEntity(entity); }}
             title={`${entity.kind}: ${entity.metadata.name}${entity.metadata.description ? `\n${entity.metadata.description}` : ''}`}
             aria-current={active ? 'page' : undefined}
           >
