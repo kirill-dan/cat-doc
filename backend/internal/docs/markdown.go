@@ -46,7 +46,7 @@ func renderMarkdown(markdown []byte) ([]byte, error) {
 		goldmark.WithRendererOptions(goldhtml.WithUnsafe()),
 	)
 	var rendered bytes.Buffer
-	if err := markdownParser.Convert([]byte(prepared), &rendered); err != nil {
+	if err := markdownParser.Convert([]byte(prepared), &rendered, parser.WithContext(newParserContext())); err != nil {
 		return nil, err
 	}
 	result := diagramPlaceholder.ReplaceAllStringFunc(rendered.String(), func(match string) string {

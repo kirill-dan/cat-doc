@@ -39,7 +39,7 @@ func PageOutline(root, relative string) (Outline, error) {
 		goldmark.WithExtensions(extension.GFM),
 		goldmark.WithParserOptions(parser.WithAutoHeadingID(), parser.WithAttribute()),
 	)
-	document := markdownParser.Parser().Parse(text.NewReader(source))
+	document := markdownParser.Parser().Parse(text.NewReader(source), parser.WithContext(newParserContext()))
 
 	outline := Outline{Sections: []Section{{}}}
 	for node := document.FirstChild(); node != nil; node = node.NextSibling() {

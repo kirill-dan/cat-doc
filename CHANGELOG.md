@@ -2,6 +2,12 @@
 
 This changelog follows the application version in the root `VERSION` file. Dates below are commit dates, not release publication dates.
 
+## 0.2.4
+
+### 2026-12-10
+
+- Readable heading anchors for non-Latin headings: letters of any alphabet stay in the anchor.
+
 ## 0.2.3
 
 ### 2026-12-08

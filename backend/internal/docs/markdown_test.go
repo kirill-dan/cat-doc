@@ -66,3 +66,23 @@ func TestRenderMarkdownPreservesAndEscapesKrokiDiagram(t *testing.T) {
 		t.Errorf("rendered Markdown contains an unresolved diagram placeholder: %s", output)
 	}
 }
+
+func TestRenderMarkdownGeneratesReadableHeadingAnchors(t *testing.T) {
+	markdown := []byte("## Успешный процессинг для бэкенда\n\n## Internal API\n\n## Internal API\n\n## Статусы {#statuses}\n\n## Пример `manifest.json`\n")
+	rendered, err := renderMarkdown(markdown)
+	if err != nil {
+		t.Fatalf("renderMarkdown() returned an error: %v", err)
+	}
+	output := string(rendered)
+	for _, expected := range []string{
+		`id="успешный-процессинг-для-бэкенда"`,
+		`id="internal-api"`,
+		`id="internal-api-1"`,
+		`id="statuses"`,
+		`id="пример-manifestjson"`,
+	} {
+		if !strings.Contains(output, expected) {
+			t.Errorf("rendered Markdown does not contain %q: %s", expected, output)
+		}
+	}
+}

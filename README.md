@@ -404,7 +404,7 @@ Use a relative path to the Markdown file, as in MkDocs:
 
 ### Anchors
 
-Append a heading `#anchor` to an address. Anchors are generated from the Latin letters and digits of a heading, so headings written only in Cyrillic get technical anchors (`--`, `--1`). Do not type anchors by hand: copy the link with the `#` icon that appears when hovering a heading.
+Append a heading `#anchor` to an address. An anchor is built from the letters and digits of a heading in any language, in lowercase: spaces, `-` and `_` become `-`, other characters are dropped, and repeated headings get the `-1`, `-2` suffixes. For example, the heading "Payment statuses" gets the `#payment-statuses` anchor. Copy the link with the `#` icon that appears when hovering a heading.
 
 ### Legacy addresses
 
