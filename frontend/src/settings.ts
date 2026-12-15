@@ -5,6 +5,7 @@ export type ResolvedTheme = 'light' | 'dark';
 
 export const fontScales = [87.5, 93.75, 100, 106.25, 112.5, 125] as const;
 const defaultFontScale = 100;
+const sidebarWidthKey = 'catdoc.sidebarWidth';
 
 /**
  * Reads a value from localStorage and ignores storage errors.
@@ -80,9 +81,11 @@ export const useSettings = () => {
   const [fontScaleValue, setFontScaleValue] = useStoredValue<string>('catdoc.fontScale', String(defaultFontScale), (value) => fontScales.map(String).includes(value));
   const [docNavCollapsed, setDocNavCollapsedValue] = useStoredValue<string>('catdoc.docNavCollapsed', 'false', (value) => value === 'true' || value === 'false');
   const [sidebarCollapsed, setSidebarCollapsedValue] = useStoredValue<string>('catdoc.sidebarCollapsed', 'false', (value) => value === 'true' || value === 'false');
+  const [sidebarWidthValue, setSidebarWidthValue] = useStoredValue<string>(sidebarWidthKey, '', (value) => value === '' || /^[1-9]\d*$/.test(value));
   const systemDark = useSystemDark();
   const resolvedTheme: ResolvedTheme = theme === 'system' ? (systemDark ? 'dark' : 'light') : theme;
   const fontScale = Number(fontScaleValue);
+  const sidebarWidth = sidebarWidthValue === '' ? null : Number(sidebarWidthValue);
 
   useEffect(() => {
     document.documentElement.dataset.theme = resolvedTheme;
@@ -91,6 +94,11 @@ export const useSettings = () => {
   useEffect(() => {
     document.documentElement.style.fontSize = `${fontScale}%`;
   }, [fontScale]);
+  useEffect(() => {
+    // A width saved on a wide window must not take more than half of a narrower window.
+    if (sidebarWidth === null) document.documentElement.style.removeProperty('--sidebar-w');
+    else document.documentElement.style.setProperty('--sidebar-w', `min(${sidebarWidth}px, 50vw)`);
+  }, [sidebarWidth]);
 
   /**
    * Moves the font size one step up or down.
@@ -116,6 +124,9 @@ export const useSettings = () => {
     setDocNavCollapsed: (value: boolean) => setDocNavCollapsedValue(String(value)),
     sidebarCollapsed: sidebarCollapsed === 'true',
     setSidebarCollapsed: (value: boolean) => setSidebarCollapsedValue(String(value)),
+    sidebarWidth,
+    setSidebarWidth: (value: number) => setSidebarWidthValue(String(Math.round(value))),
+    resetSidebarWidth: () => setSidebarWidthValue(''),
   };
 };
 

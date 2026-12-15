@@ -3,6 +3,8 @@ const paths: Record<string, string> = {
   sun: 'M12 17a5 5 0 1 0 0-10 5 5 0 0 0 0 10zM12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42',
   moon: 'M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z',
   monitor: 'M3 4h18v12H3zM8 20h8M12 16v4',
+  // Lucide triangle-alert.
+  alert: 'M21.73 18l-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3zM12 9v4M12 17h.01',
   info: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM12 16v-4M12 8h.01',
   menu: 'M3 6h18M3 12h18M3 18h18',
   chevron: 'M9 6l6 6-6 6',
@@ -19,6 +21,8 @@ const paths: Record<string, string> = {
   font: 'M4 20l6-16 6 16M6.5 14h7M17 20l2.5-6 2.5 6M17.8 18h3.4',
   refresh: 'M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5',
   history: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM12 6v6l4 2',
+  // Lucide grip-vertical: six circles of radius 1 written as arcs.
+  grip: 'M9 12m-1 0a1 1 0 1 0 2 0a1 1 0 1 0-2 0M9 5m-1 0a1 1 0 1 0 2 0a1 1 0 1 0-2 0M9 19m-1 0a1 1 0 1 0 2 0a1 1 0 1 0-2 0M15 12m-1 0a1 1 0 1 0 2 0a1 1 0 1 0-2 0M15 5m-1 0a1 1 0 1 0 2 0a1 1 0 1 0-2 0M15 19m-1 0a1 1 0 1 0 2 0a1 1 0 1 0-2 0',
   graph: 'M5 6a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM19 6a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM12 22a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM6.5 5.5l4.5 12.5M17.5 5.5L13 18M7 4h10',
 };
 

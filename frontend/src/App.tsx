@@ -1,45 +1,59 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import AboutDialog from './components/AboutDialog';
+import CatalogProblems from './components/CatalogProblems';
 import DefinitionView from './components/DefinitionView';
 import DiffView, { type DiffRequest } from './components/DiffView';
 import DocNav from './components/DocNav';
-import { ContentsView, contentGroups, HomeView } from './components/EntityCards';
+import { ContentsView, contentGroups, HomeView, OwnedView } from './components/EntityCards';
 import EntityProperties from './components/EntityProperties';
 import Header from './components/Header';
 import HistoryPanel from './components/HistoryPanel';
 import Icon from './components/Icon';
 import ImageViewer, { type ViewerSource } from './components/ImageViewer';
+import LoadBoundary, { useRetryableLazy } from './components/LoadBoundary';
 import MarkdownArticle from './components/MarkdownArticle';
 import PageToc, { type TocItem } from './components/PageToc';
 import SearchDialog from './components/SearchDialog';
 import Sidebar from './components/Sidebar';
-import { domainOf, entityLabel, groupSize, flattenNav, pathSegments, siteDocumentPath, stripProjectTag, systemOf } from './catalog';
+import Tooltip from './components/Tooltip';
+import { domainOf, entityLabel, groupSize, flattenNav, ownedEntities, pathSegments, siteDocumentPath, stripProjectTag, systemOf } from './catalog';
 import { formatDate, formatRelative, useI18n, type TranslationKey } from './i18n';
 import { entityUrl, pageSlug, routeFromPath, routeToPath, type RouteTab } from './routes';
 import { useSettings } from './settings';
-import type { CatalogResponse, Entity, NavNode, Page, SearchResult, Site } from './types';
+import type { CatalogProblem, CatalogResponse, Entity, NavNode, Page, SearchResult, Site } from './types';
 
-const EntityGraph = lazy(() => import('./EntityGraph'));
+/**
+ * Loads the relation graph module.
+ * @returns The graph module.
+ */
+const loadEntityGraph = () => import('./EntityGraph');
+
+// How often an open page checks the catalog for new or changed entities. The server answers
+// 304 when nothing changed, so a check costs one short request.
+const catalogRefreshInterval = 15000;
 
 const tabTitles: Record<RouteTab, TranslationKey> = {
   docs: 'tab.docs',
   contents: 'tab.contents',
   definition: 'tab.definition',
   relations: 'tab.relations',
+  owned: 'tab.owned',
 };
 
 /**
  * Lists the tabs available for an entity in display order.
  * @param entity Catalog entity.
  * @param contentCount Number of entities on the "Contents" tab.
+ * @param ownedCount Number of entities the entity owns.
  * @returns Available tabs.
  */
-const availableTabs = (entity: Entity, contentCount: number): RouteTab[] => {
+const availableTabs = (entity: Entity, contentCount: number, ownedCount: number): RouteTab[] => {
   const result: RouteTab[] = [];
   if (entity.docsDir) result.push('docs');
   if (entity.kind === 'API') result.push('definition');
   if (contentCount > 0) result.push('contents');
+  if (ownedCount > 0) result.push('owned');
   result.push('relations');
   return result;
 };
@@ -114,6 +128,8 @@ const App = () => {
   const [entities, setEntities] = useState<Entity[]>([]);
   const [catalogLoaded, setCatalogLoaded] = useState(false);
   const [catalogError, setCatalogError] = useState('');
+  const [problems, setProblems] = useState<CatalogProblem[]>([]);
+  const [EntityGraph, retryEntityGraph] = useRetryableLazy(loadEntityGraph);
   const [site, setSite] = useState<Site | null>(null);
   const [siteFailed, setSiteFailed] = useState(false);
   const [page, setPage] = useState<Page | null>(null);
@@ -133,22 +149,56 @@ const App = () => {
   const route = useMemo(() => catalogLoaded ? routeFromPath(location.pathname, entities) : null, [catalogLoaded, location.pathname, entities]);
   const selectedEntity = route ? byRef.get(route.entityRef) ?? null : null;
   const contentCount = useMemo(() => selectedEntity ? contentGroups(selectedEntity, entities, t).reduce((total, group) => total + groupSize(group), 0) : 0, [selectedEntity, entities, t]);
-  const tabs = useMemo(() => selectedEntity ? availableTabs(selectedEntity, contentCount) : [], [selectedEntity, contentCount]);
+  const ownedCount = useMemo(() => selectedEntity ? ownedEntities(selectedEntity, entities).length : 0, [selectedEntity, entities]);
+  const tabs = useMemo(() => selectedEntity ? availableTabs(selectedEntity, contentCount, ownedCount) : [], [selectedEntity, contentCount, ownedCount]);
   const activeTab: RouteTab | null = selectedEntity ? (route?.tab && tabs.includes(route.tab) ? route.tab : tabs[0]) : null;
   const currentSystem = systemOf(selectedEntity, entities);
   const currentDomain = domainOf(selectedEntity, entities);
   const revision = new URLSearchParams(location.search).get('rev') ?? '';
 
   useEffect(() => {
-    const controller = new AbortController();
-    fetch('/api/catalog', { signal: controller.signal })
-      .then(async (response) => {
-        if (!response.ok) throw new Error(await response.text());
-        return response.json() as Promise<CatalogResponse>;
-      })
-      .then((catalog) => { setEntities(catalog.entities); setCatalogLoaded(true); })
-      .catch((reason: Error) => { if (reason.name !== 'AbortError') setCatalogError(reason.message); });
-    return () => controller.abort();
+    let controller: AbortController | null = null;
+    let etag = '';
+    let loaded = false;
+    /**
+     * Loads the catalog, or checks whether it changed since the last load. A failed check after
+     * the first load keeps the catalog that is shown.
+     * @returns void
+     */
+    const load = (): void => {
+      controller?.abort();
+      const current = new AbortController();
+      controller = current;
+      fetch('/api/catalog', { signal: current.signal, headers: etag ? { 'If-None-Match': etag } : {} })
+        .then(async (response) => {
+          if (response.status === 304) return null;
+          if (!response.ok) throw new Error(await response.text());
+          etag = response.headers.get('ETag') ?? '';
+          return response.json() as Promise<CatalogResponse>;
+        })
+        .then((catalog) => {
+          if (!catalog) return;
+          loaded = true;
+          setEntities(catalog.entities);
+          setProblems(catalog.problems ?? []);
+          setCatalogError('');
+          setCatalogLoaded(true);
+        })
+        .catch((reason: Error) => { if (reason.name !== 'AbortError' && !loaded) setCatalogError(reason.message); });
+    };
+    /**
+     * Checks the catalog when the browser tab becomes visible again.
+     * @returns void
+     */
+    const loadWhenVisible = (): void => { if (document.visibilityState === 'visible') load(); };
+    load();
+    const timer = window.setInterval(loadWhenVisible, catalogRefreshInterval);
+    document.addEventListener('visibilitychange', loadWhenVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', loadWhenVisible);
+      controller?.abort();
+    };
   }, []);
 
   useEffect(() => {
@@ -284,6 +334,8 @@ const App = () => {
   const handleLink = (event: MouseEvent, anchor: HTMLAnchorElement): void => {
     const href = anchor.getAttribute('href');
     if (!href || !page || event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey || anchor.target === '_blank') return;
+    // Images, presentations and other files are served by the backend, not by the application router.
+    if (anchor.dataset.attachment !== undefined) return;
     if (href.startsWith('#') || /^[a-z][a-z0-9+.-]*:/i.test(href) || href.startsWith('/api/')) return;
     const [pathPart, hash = ''] = href.split('#');
     if (href.startsWith('/')) {
@@ -390,7 +442,7 @@ const App = () => {
       {page ? <>
         {trail.length > 1 && <div className="doc-trail" aria-label={t('docs.trail')}>{trail.map((item, index) => <span key={`${item}-${index}`}>{item}</span>)}</div>}
         {renderVersionLine(page)}
-        <MarkdownArticle page={page} hash={location.hash} onLinkClick={handleLink} onOpenViewer={setViewer} onHeadings={setTocItems} />
+        <MarkdownArticle page={page} hash={location.hash} onLinkClick={handleLink} onOpenViewer={setViewer} onHeadings={setTocItems} entityPath={entity.path} siteRoot={site?.root ?? ''} />
         {(previousPage || nextPage) && <nav className="pager" aria-label={t('pager.label')}>
           {previousPage ? <button onClick={() => openDocument(previousPage.path ?? '')}><small>← {t('pager.previous')}</small><span>{previousPage.title}</span></button> : <span />}
           {nextPage ? <button className="next" onClick={() => openDocument(nextPage.path ?? '')}><small>{t('pager.next')} →</small><span>{nextPage.title}</span></button> : <span />}
@@ -406,11 +458,14 @@ const App = () => {
    * @returns Tab content.
    */
   const renderTab = (entity: Entity) => {
-    if (activeTab === 'relations') return <Suspense fallback={<div className="loading-block">{t('app.loadingGraph')}</div>}>
-      <EntityGraph entities={entities} selected={entity} dark={settings.resolvedTheme === 'dark'} onOpenEntity={openEntity} />
-    </Suspense>;
+    if (activeTab === 'relations') return <LoadBoundary message={t('load.graphFailed')} onRetry={retryEntityGraph}>
+      <Suspense fallback={<div className="loading-block">{t('app.loadingGraph')}</div>}>
+        <EntityGraph entities={entities} selected={entity} dark={settings.resolvedTheme === 'dark'} onOpenEntity={openEntity} />
+      </Suspense>
+    </LoadBoundary>;
     if (activeTab === 'definition') return <DefinitionView entity={entity} />;
     if (activeTab === 'contents') return <ContentsView entity={entity} entities={entities} onOpen={openEntity} />;
+    if (activeTab === 'owned') return <OwnedView entity={entity} entities={entities} onOpen={openEntity} />;
     return renderDocs(entity);
   };
 
@@ -443,7 +498,7 @@ const App = () => {
       </section>
       <div className="tabs" role="tablist">
         {tabs.map((tab) => <button key={tab} role="tab" aria-selected={activeTab === tab} className={activeTab === tab ? 'selected' : ''} onClick={() => openTab(tab)}>
-          {t(tabTitles[tab])}{tab === 'contents' && <span className="count">{contentCount}</span>}
+          {t(tabTitles[tab])}{tab === 'contents' && <span className="count">{contentCount}</span>}{tab === 'owned' && <span className="count">{ownedCount}</span>}
         </button>)}
       </div>
       {renderTab(selectedEntity)}
@@ -466,17 +521,24 @@ const App = () => {
         selectedEntityRef={selectedEntity?.ref ?? ''}
         open={sidebarOpen}
         collapsed={settings.sidebarCollapsed}
+        width={settings.sidebarWidth}
         onSelectEntity={openEntity}
         onHome={() => void navigate('/')}
         onClose={() => setSidebarOpen(false)}
+        onResize={settings.setSidebarWidth}
+        onResetWidth={settings.resetSidebarWidth}
       />
-      <main className="content">{renderMain()}</main>
+      <main className="content">
+        <CatalogProblems problems={problems} />
+        <LoadBoundary message={t('load.pageFailed')} resetKeys={[location.pathname, location.search]}>{renderMain()}</LoadBoundary>
+      </main>
     </div>
     <SearchDialog open={searchOpen} entities={entities} currentSystem={currentSystem} onClose={() => setSearchOpen(false)} onOpenResult={openSearchResult} />
     <AboutDialog open={aboutOpen} dark={settings.resolvedTheme === 'dark'} onClose={closeAbout} />
     <ImageViewer source={viewer} onClose={closeViewer} />
     {page && <HistoryPanel open={historyOpen} path={page.path} activeRevision={revision} onClose={closeHistory} onOpenRevision={openRevision} onCompare={(request) => { setHistoryOpen(false); setDiffRequest(request); }} />}
     {page && diffRequest && <DiffView path={page.path} request={diffRequest} onClose={closeDiff} />}
+    <Tooltip />
   </div>;
 };
 

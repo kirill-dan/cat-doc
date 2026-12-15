@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { entityLabel } from '../catalog';
+import { entityLabel, parentResource, resourceTitle, specString } from '../catalog';
 import { useI18n } from '../i18n';
 import type { Entity, SearchResult } from '../types';
 import Icon from './Icon';
@@ -49,6 +49,9 @@ const SearchDialog = ({ open, entities, currentSystem, onClose, onOpenResult }: 
   const listRef = useRef<HTMLDivElement | null>(null);
   const entityByRef = useMemo(() => new Map(entities.map((entity) => [entity.ref, entity])), [entities]);
   const tokens = useMemo(() => query.trim().toLowerCase().split(/\s+/).filter(Boolean), [query]);
+  const systemName = currentSystem?.metadata.name.toLowerCase() ?? '';
+  const effectiveScope = systemName ? scope : 'all';
+  const systemParam = effectiveScope === 'system' ? systemName : '';
 
   useEffect(() => {
     if (!open) return;
@@ -66,7 +69,9 @@ const SearchDialog = ({ open, entities, currentSystem, onClose, onOpenResult }: 
     setLoading(true);
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
-      fetch(`/api/search?q=${encodeURIComponent(trimmed)}`, { signal: controller.signal })
+      // The server filters by system before it limits the number of results.
+      const systemQuery = systemParam ? `&system=${encodeURIComponent(systemParam)}` : '';
+      fetch(`/api/search?q=${encodeURIComponent(trimmed)}${systemQuery}`, { signal: controller.signal })
         .then(async (response) => {
           if (!response.ok) throw new Error(await response.text());
           return response.json() as Promise<SearchResult[]>;
@@ -79,16 +84,9 @@ const SearchDialog = ({ open, entities, currentSystem, onClose, onOpenResult }: 
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [query, open]);
+  }, [query, open, systemParam]);
 
-  const systemName = currentSystem?.metadata.name.toLowerCase() ?? '';
-  const effectiveScope = systemName ? scope : 'all';
-  const visible = results.filter((result) => {
-    const entity = entityByRef.get(result.entityRef);
-    if (!entity) return false;
-    if (effectiveScope === 'all') return true;
-    return !entity.system || entity.system === systemName || entity.ref === currentSystem?.ref;
-  });
+  const visible = results.filter((result) => entityByRef.has(result.entityRef));
   const entityResults = visible.filter((result) => result.type === 'entity');
   const documentResults = visible.filter((result) => result.type === 'document');
   const ordered = [...entityResults, ...documentResults];
@@ -129,6 +127,8 @@ const SearchDialog = ({ open, entities, currentSystem, onClose, onOpenResult }: 
   const renderResult = (result: SearchResult, index: number) => {
     const entity = entityByRef.get(result.entityRef);
     const isEntity = result.type === 'entity';
+    const type = entity ? specString(entity, 'type') : '';
+    const parent = entity ? parentResource(entity, entities) : undefined;
     return <button
       key={`${result.type}-${result.entityRef}-${result.path ?? ''}`}
       data-index={index}
@@ -141,7 +141,9 @@ const SearchDialog = ({ open, entities, currentSystem, onClose, onOpenResult }: 
         <span className="search-hit-title">{highlight(result.title, tokens)}</span>
         <span className="search-hit-location">
           {entity && <span className={`kind-badge kind-${entity.kind.toLowerCase()}`}>{entity.kind}</span>}
-          <span>{isEntity ? entity?.metadata.name ?? '' : entity ? entityLabel(entity) : ''}</span>
+          {type && <span className="search-hit-type">{type}</span>}
+          {parent && <span className="search-hit-parent">{resourceTitle(parent)}</span>}
+          <span className="search-hit-name">{isEntity ? entity?.metadata.name ?? '' : entity ? entityLabel(entity) : ''}</span>
           {entity?.system && <span className="search-hit-system">{entity.system}</span>}
         </span>
         {result.heading && <span className="search-hit-heading"><span aria-hidden="true">#</span>{highlight(result.heading, tokens)}</span>}
@@ -156,6 +158,7 @@ const SearchDialog = ({ open, entities, currentSystem, onClose, onOpenResult }: 
       <div className="search-input-row">
         <Icon name="search" size={18} />
         <input ref={inputRef} value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t('search.placeholder')} aria-label={t('search.query')} />
+        {query && <button type="button" className="search-clear" onClick={() => { setQuery(''); inputRef.current?.focus(); }} title={t('search.clear')} aria-label={t('search.clear')}><Icon name="close" size={16} /></button>}
         {loading && <span className="spinner" aria-label={t('search.searching')} />}
         <kbd>Esc</kbd>
       </div>

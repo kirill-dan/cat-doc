@@ -86,3 +86,39 @@ func TestRenderMarkdownGeneratesReadableHeadingAnchors(t *testing.T) {
 		}
 	}
 }
+
+func TestRenderMarkdownAppliesInlineAttributes(t *testing.T) {
+	markdown := []byte(strings.Join([]string{
+		`![Slide 1](assets/slide-01.jpg){ loading=lazy style="display: block; width: 100%;" }`,
+		"",
+		"Source: [deck.pptx](deck.pptx){ download }",
+		"",
+		"[Guide](guide.md){ .button .wide #start-guide target=_blank }",
+		"",
+		"Response `{ transactionOrderUid: null }` and text { status: null }.",
+		"",
+		"```json",
+		`![x](y.png){ loading=lazy }`,
+		"```",
+	}, "\n"))
+	rendered, err := renderMarkdown(markdown)
+	if err != nil {
+		t.Fatalf("renderMarkdown() returned an error: %v", err)
+	}
+	html := string(rendered)
+	for _, expected := range []string{
+		`<img src="assets/slide-01.jpg" alt="Slide 1" loading="lazy" style="display: block; width: 100%;">`,
+		`<a href="deck.pptx" download="">deck.pptx</a>`,
+		`<a href="guide.md" id="start-guide" target="_blank" class="button wide">Guide</a>`,
+		`<code>{ transactionOrderUid: null }</code>`,
+		`text { status: null }.`,
+		`![x](y.png){ loading=lazy }`,
+	} {
+		if !strings.Contains(html, expected) {
+			t.Errorf("rendered Markdown does not contain %q:\n%s", expected, html)
+		}
+	}
+	if strings.Contains(html, "</a>{") || strings.Contains(html, "\">{") {
+		t.Errorf("an attribute block stayed as text:\n%s", html)
+	}
+}

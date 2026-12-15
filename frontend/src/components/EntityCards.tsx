@@ -1,4 +1,4 @@
-import { buildMenuGroups, catalogSections, childrenOf, componentGroups, entityLabel, groupSize, kindTitle, stripProjectTag, type MenuGroup } from '../catalog';
+import { buildMenuGroups, catalogSections, childrenOf, componentGroups, entityLabel, groupSize, kindTitle, ownedGroups, stripProjectTag, type MenuGroup } from '../catalog';
 import { useI18n, type Translate } from '../i18n';
 import type { Entity } from '../types';
 import Icon from './Icon';
@@ -64,6 +64,18 @@ export const ContentsView = ({ entity, entities, onOpen }: { entity: Entity; ent
   }
   return <section className="contents-view">
     {groups.map((group) => <CardGroup key={group.key} group={group} entities={entities} onOpen={onOpen} />)}
+  </section>;
+};
+
+/**
+ * Renders the "Owned" tab of a user or a group: the entities it owns, grouped by system.
+ * @param props Owner, catalog and open callback.
+ * @returns Owned entities view.
+ */
+export const OwnedView = ({ entity, entities, onOpen }: { entity: Entity; entities: Entity[]; onOpen: OpenEntity }) => {
+  const { t } = useI18n();
+  return <section className="contents-view">
+    {ownedGroups(entity, entities, t).map((group) => <CardGroup key={group.key} group={group} entities={entities} onOpen={onOpen} />)}
   </section>;
 };
 

@@ -48,6 +48,34 @@ const inverseRelations: Record<string, string> = {
   parentOf: 'childOf',
 };
 
+const allGroups = Object.keys(groupTitles) as RelationGroup[];
+
+/**
+ * Counts relations in each relation group around an entity up to a depth, with every group
+ * enabled.
+ * @param entities Catalog entities.
+ * @param selected Focus entity.
+ * @param depth Number of relation steps from the focus entity.
+ * @returns Number of relations per group.
+ */
+const groupCounts = (entities: Entity[], selected: Entity, depth: number): Record<RelationGroup, number> => {
+  const counts: Record<RelationGroup, number> = { dependencies: 0, api: 0, structure: 0, ownership: 0 };
+  for (const edge of collectEdges(entities, selected, depth, new Set(allGroups))) counts[relationGroups[edge.type] ?? 'structure'] += 1;
+  return counts;
+};
+
+/**
+ * Chooses the relation groups shown first: dependencies and APIs when the entity has them,
+ * otherwise every group the entity has relations in, such as ownership for a user.
+ * @param counts Direct relations per group.
+ * @returns Enabled groups.
+ */
+const defaultGroups = (counts: Record<RelationGroup, number>): Set<RelationGroup> => {
+  if (counts.dependencies + counts.api > 0) return new Set<RelationGroup>(['dependencies', 'api']);
+  const present = allGroups.filter((group) => counts[group] > 0);
+  return new Set<RelationGroup>(present.length > 0 ? present : ['dependencies', 'api']);
+};
+
 const nodeWidth = 230;
 const nodeHeight = 68;
 
@@ -143,7 +171,22 @@ const nodeTypes = { entity: EntityNodeView };
 const EntityGraph = ({ entities, selected, dark, onOpenEntity }: { entities: Entity[]; selected: Entity; dark: boolean; onOpenEntity: (entity: Entity) => void }) => {
   const { t } = useI18n();
   const [depth, setDepth] = useState(1);
-  const [groups, setGroups] = useState<Set<RelationGroup>>(() => new Set<RelationGroup>(['dependencies', 'api']));
+  // Filters list only the groups that have relations at the chosen depth; the first view uses
+  // the direct relations to pick the groups that are switched on.
+  const directCount = useMemo(() => groupCounts(entities, selected, 1), [entities, selected]);
+  const counts = useMemo(() => depth === 1 ? directCount : groupCounts(entities, selected, depth), [entities, selected, depth, directCount]);
+  const shownGroups = allGroups.filter((group) => counts[group] > 0);
+  // Filters chosen by the reader apply to the entity they were chosen on; another entity starts
+  // with the groups it has relations in.
+  const [chosen, setChosen] = useState<{ ref: string; groups: Set<RelationGroup> } | null>(null);
+  // With a single group of relations there is nothing to choose: the filters are hidden and the
+  // group is always shown.
+  const singleGroup = shownGroups.length === 1;
+  const groups = useMemo(() => {
+    if (singleGroup) return new Set(shownGroups);
+    return chosen?.ref === selected.ref ? chosen.groups : defaultGroups(directCount);
+  }, [singleGroup, shownGroups.join(','), chosen, selected.ref, directCount]);
+  const hiddenGroups = allGroups.filter((group) => !groups.has(group) && counts[group] > 0);
 
   const { nodes, edges } = useMemo(() => {
     const graphEdges = collectEdges(entities, selected, depth, groups);
@@ -181,27 +224,41 @@ const EntityGraph = ({ entities, selected, dark, onOpenEntity }: { entities: Ent
    * @param group Relation group.
    * @returns void
    */
-  const toggleGroup = (group: RelationGroup): void => setGroups((current) => {
-    const next = new Set(current);
+  const toggleGroup = (group: RelationGroup): void => {
+    const next = new Set(groups);
     if (next.has(group)) next.delete(group);
     else next.add(group);
-    return next;
-  });
+    setChosen({ ref: selected.ref, groups: next });
+  };
+
+  /**
+   * Enables the groups the entity has relations in but that are switched off.
+   * @returns void
+   */
+  const showHiddenGroups = (): void => setChosen({ ref: selected.ref, groups: new Set([...groups, ...hiddenGroups]) });
 
   return <section className="graph-view" aria-label={t('graph.label', { name: selected.metadata.name })}>
     <div className="graph-toolbar">
-      <div className="graph-filters" role="group" aria-label={t('graph.types')}>
-        {(Object.keys(groupTitles) as RelationGroup[]).map((group) => <label key={group} className={`graph-filter edge-${group}`}>
+      {singleGroup ? <span /> : <div className="graph-filters" role="group" aria-label={t('graph.types')}>
+        {shownGroups.map((group) => <label key={group} className={`graph-filter edge-${group}`}>
           <input type="checkbox" checked={groups.has(group)} onChange={() => toggleGroup(group)} />
           <i aria-hidden="true" />{t(groupTitles[group])}
+          <span className="graph-filter-count">{counts[group]}</span>
         </label>)}
-      </div>
+      </div>}
       <div className="segmented" role="radiogroup" aria-label={t('graph.depth')}>
         {[1, 2, 3].map((value) => <button key={value} role="radio" aria-checked={depth === value} className={depth === value ? 'active' : ''} onClick={() => setDepth(value)}>{value === 1 ? t('graph.direct') : t('graph.depthN', { n: value })}</button>)}
       </div>
     </div>
     {edges.length === 0
-      ? <div className="graph-empty">{t('graph.empty')}</div>
+      ? <div className="graph-empty">
+        {hiddenGroups.length > 0
+          ? <>
+            <p>{t('graph.emptyHidden', { groups: hiddenGroups.map((group) => `${t(groupTitles[group])} (${counts[group]})`).join(', ') })}</p>
+            <button type="button" className="button" onClick={showHiddenGroups}>{t('graph.showHidden')}</button>
+          </>
+          : t('graph.empty')}
+      </div>
       : <div className="graph-canvas">
         <ReactFlow
           key={`${selected.ref}-${depth}-${[...groups].sort().join(',')}`}
@@ -209,7 +266,7 @@ const EntityGraph = ({ entities, selected, dark, onOpenEntity }: { entities: Ent
           edges={edges}
           nodeTypes={nodeTypes}
           fitView
-          fitViewOptions={{ padding: 0.15, maxZoom: 1.1 }}
+          fitViewOptions={{ padding: 0.15, minZoom: 0.5, maxZoom: 1.1 }}
           minZoom={0.15}
           maxZoom={2}
           nodesDraggable

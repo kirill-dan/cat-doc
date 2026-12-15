@@ -42,8 +42,16 @@ type Relation struct {
 	TargetRef string `json:"targetRef"`
 }
 
+// Problem is a catalog file that was skipped because it could not be read or parsed. Path is
+// relative to the documentation root.
+type Problem struct {
+	Path    string `json:"path"`
+	Message string `json:"message"`
+}
+
 type Catalog struct {
-	Entities []Entity `json:"entities"`
+	Entities []Entity  `json:"entities"`
+	Problems []Problem `json:"problems"`
 	byRef    map[string]int
 }
 

@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
-import { pathSegments } from '../catalog';
 import { copyText, enhanceCodeBlocks, escapeHtml, flashCopied, type CodeLabels } from '../highlight';
 import { useI18n, type Translate } from '../i18n';
+import { attachmentLink } from '../routes';
 import type { Page } from '../types';
 import type { ViewerSource } from './ImageViewer';
 import type { TocItem } from './PageToc';
@@ -12,6 +12,10 @@ type MarkdownArticleProps = {
   onLinkClick: (event: MouseEvent, anchor: HTMLAnchorElement) => void;
   onOpenViewer: (source: ViewerSource) => void;
   onHeadings: (items: TocItem[]) => void;
+  /** Catalog path of the entity whose documentation is shown; images and files get addresses under it. */
+  entityPath: string;
+  /** Docs directory of the entity relative to the documentation root. */
+  siteRoot: string;
 };
 
 const diagramCache = new Map<string, string>();
@@ -83,7 +87,7 @@ const renderDiagram = async (container: HTMLElement, signal: AbortSignal, t: Tra
  * @param props Page, address hash and callbacks.
  * @returns The rendered Markdown body.
  */
-const MarkdownArticle = ({ page, hash, onLinkClick, onOpenViewer, onHeadings }: MarkdownArticleProps) => {
+const MarkdownArticle = ({ page, hash, onLinkClick, onOpenViewer, onHeadings, entityPath, siteRoot }: MarkdownArticleProps) => {
   const { t } = useI18n();
   const contentRef = useRef<HTMLDivElement | null>(null);
   const scrolledPage = useRef<Page | null>(null);
@@ -98,14 +102,34 @@ const MarkdownArticle = ({ page, hash, onLinkClick, onOpenViewer, onHeadings }: 
     content.innerHTML = page.html;
 
     for (const image of content.querySelectorAll<HTMLImageElement>('img[src]')) {
-      const source = image.getAttribute('src') ?? '';
-      if (source && !/^(https?:|data:|\/api\/file\/)/i.test(source)) {
-        const target = new URL(source, `http://catdoc.local/${page.path}`).pathname.replace(/^\//, '');
-        image.src = `/api/file/${pathSegments(decodeURIComponent(target))}`;
+      const link = attachmentLink(image.getAttribute('src') ?? '', page.path, siteRoot, entityPath);
+      if (link?.kind === 'blocked') {
+        image.removeAttribute('src');
+        image.classList.add('image-blocked');
+        image.title = t('attachment.blocked');
+        continue;
       }
+      if (link) image.src = link.url;
       image.loading = 'lazy';
       image.classList.add('zoomable');
       image.title = image.title || t('viewer.zoomHint');
+    }
+    for (const anchor of content.querySelectorAll<HTMLAnchorElement>('a[href]')) {
+      const link = attachmentLink(anchor.getAttribute('href') ?? '', page.path, siteRoot, entityPath);
+      if (!link) continue;
+      if (link.kind === 'blocked') {
+        anchor.removeAttribute('href');
+        anchor.classList.add('link-blocked');
+        anchor.setAttribute('aria-disabled', 'true');
+        anchor.title = t('attachment.blocked');
+        continue;
+      }
+      anchor.href = link.url;
+      anchor.dataset.attachment = '';
+      if (/\.(png|jpe?g|gif|svg|webp|avif|bmp|ico|pdf)$/i.test(link.url)) {
+        anchor.target = '_blank';
+        anchor.rel = 'noopener';
+      }
     }
     for (const table of content.querySelectorAll('table')) {
       if (table.parentElement?.classList.contains('table-wrap')) continue;
@@ -168,7 +192,7 @@ const MarkdownArticle = ({ page, hash, onLinkClick, onOpenViewer, onHeadings }: 
       content.removeEventListener('click', handleClick);
       controller.abort();
     };
-  }, [page, t]);
+  }, [page, t, entityPath, siteRoot]);
 
   useEffect(() => {
     const content = contentRef.current;

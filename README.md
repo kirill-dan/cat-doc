@@ -67,7 +67,9 @@ Cat Doc determines system membership by itself:
 
 Therefore an entity name (`metadata.name`) only has to be unique within its system and kind. Different systems can each have their own `kafka`, `postgres` or `inventory-api`. Do not add system or technology prefixes to names: write `catalog-api`, `activity_events`, `app.activity_logs`, not `demo-system.catalog-api` or `demo-system.kafka.activity_events`.
 
-The catalog is read when the backend starts: restart the backend after changing `catdoc.yaml`. Changes in Markdown, `mkdocs.yml` and diagrams are visible immediately, and the search index refreshes itself.
+The backend does not need a restart after changes. It watches the documentation folder and, 300 ms after a change in `catdoc.yaml`, `mkdocs.yml`, a Markdown file or an attachment, rebuilds the catalog, the address table and the search index. When file system events do not arrive (Docker on WSL and macOS, network folders), a check every 10 seconds finds the changes. An open Cat Doc page requests the catalog every 15 seconds and when the tab becomes visible again.
+
+A broken `catdoc.yaml` does not stop the backend. Entities from that file are left out of the catalog, the rest of the catalog works, and a notice above the page shows the file path relative to the documentation folder and the error text. A `mkdocs.yml` that cannot be read is shown the same way.
 
 Recommended directory layout:
 
@@ -456,18 +458,39 @@ kroki_url: http://localhost:8800
 
 The `CATDOC_CONFIG`, `CATDOC_DOCUMENTATION_DIR`, `CATDOC_ADDRESS` and `KROKI_URL` environment variables override the matching settings. Vite reads `frontend_port` and `backend_port` from `config.yaml`, and `CATDOC_FRONTEND_PORT` and `CATDOC_BACKEND_PORT` override the ports.
 
+## Addresses and attachments
+
+One backend controller (`backend/internal/router`) handles every request. It parses the address and looks it up in the address table. The table is built from data, not from a list in code:
+
+- **API** - methods registered by backend modules;
+- **catalog** - addresses of entities and their tabs from `catdoc.yaml`;
+- **documentation** - pages from the `docs_dir` of each entity and the files these pages link to;
+- **interface build** - files from `frontend/dist`.
+
+Addresses that are not in the table get 404. A file is never looked up on disk by the request path.
+
+Attachments of a document (images, presentations, diagram sources, PDF) are available under the documentation address of the entity:
+
+```text
+/catalog/{domain}/{system}/{kind}/{name}/docs/{file path inside docs_dir}
+```
+
+- A file is available only when a documentation page of that entity links to it (`![...](...)`, `[...](...)`, `<img src>` or `<a href>`) and it lies inside `docs_dir`.
+- `.md`, `.markdown`, `.yaml`, `.yml`, `.env`, `.toml`, `.ini`, `.conf`, `.cfg`, `.properties` files, diagram sources (`.d2`, `.puml`, `.plantuml`, `.pu`, `.iuml`, `.mmd`, `.mermaid`, `.dot`, `.gv`: pages show them as SVG) and hidden files and folders are never given out. Images are always given out. Links to such files are shown struck through and do not open.
+- A page address, also one ending with `.md`, opens the Cat Doc page, not the Markdown source.
+- An address with a trailing `/` is redirected (301) to the address without it.
+
 ## HTTP API
 
-- `GET /api/catalog` - entities with domain, system, catalog path and relations.
+- `GET /api/catalog` - entities with domain, system, catalog path and relations, and `problems`: catalog files that could not be read. The answer has an `ETag`; without changes the backend answers 304.
 - `GET /api/docs/tree?entity={ref}` - documentation navigation of an entity.
 - `GET /api/page/{path}` - rendered Markdown page with expanded `include`s, date and author of the last change. With `?rev={hash}` it returns the page version from that commit.
 - `GET /api/history?path={path}` - document versions: commits that changed the document or its included files.
 - `GET /api/diff?path={path}&commit={hash}` - the changes one commit made to the document and its included files, as `git show`.
 - `GET /api/diff?path={path}&from={hash}&to={hash}` - comparison of two versions in `git diff` format. Without `to` the version is compared with the current state.
-- `GET /api/file/{path}` - a documentation file such as an image.
 - `GET /api/definition?entity={ref}` - API contract source; the backend downloads external contracts.
-- `GET /api/search?q={query}` - search over entities and documents. The index is kept in memory and refreshed when files change.
-- `GET /api/tree` - Markdown file tree.
+- `GET /api/search?q={query}&system={system}` - search over entities and documents. With `system` the results are limited to that system and to entities outside systems, and the result limit is applied after this filter. The index is kept in memory and rebuilt when files change.
+- `GET /api/route?path={path}` - the kind of an address in the table: `api`, `app`, `asset`, `attachment` or `none`. The Vite development server uses it to pass attachments to the backend.
 - `POST /api/diagram/{type}` - sends diagram source to Kroki and returns SVG.
 
 `{ref}` is the entity identifier from `/api/catalog`: `component:demo-system/catalog-api` for a system entity, `system:demo-system` or `component:sample-guide` for entities outside systems.

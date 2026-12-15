@@ -2,9 +2,6 @@ package search
 
 import (
 	"context"
-	"fmt"
-	"hash/fnv"
-	"io/fs"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -55,12 +52,12 @@ type document struct {
 }
 
 // Index is an in-memory full-text index of the documentation pages listed in entity
-// navigation. It is rebuilt automatically when Markdown files change on disk.
+// navigation. It is built on the first search. The server creates a new index whenever the
+// documentation changes on disk, so an index never has to check files itself.
 type Index struct {
 	mu        sync.Mutex
 	root      string
 	catalog   *catalog.Catalog
-	signature uint64
 	documents []document
 }
 
@@ -70,8 +67,9 @@ func NewIndex(root string, catalogIndex *catalog.Catalog) *Index {
 }
 
 // Search returns entities and documentation pages that contain every word of the query,
-// ordered by relevance.
-func (index *Index) Search(ctx context.Context, query string) ([]Result, error) {
+// ordered by relevance. A non-empty system limits the results to that system and to entities
+// outside systems; the limit on the number of results is applied after this filter.
+func (index *Index) Search(ctx context.Context, query, system string) ([]Result, error) {
 	tokens := strings.Fields(normalize(query))
 	if len(tokens) == 0 {
 		return []Result{}, nil
@@ -80,10 +78,15 @@ func (index *Index) Search(ctx context.Context, query string) ([]Result, error) 
 	if err != nil {
 		return nil, err
 	}
+	system = strings.ToLower(strings.TrimSpace(system))
+	inScope := index.scopeFilter(system)
 
-	entityResults := index.searchEntities(tokens)
+	entityResults := index.searchEntities(tokens, inScope)
 	documentResults := make([]Result, 0)
 	for _, item := range documents {
+		if !inScope(item.entityRef) {
+			continue
+		}
 		if result, ok := matchDocument(item, tokens); ok {
 			documentResults = append(documentResults, result)
 		}
@@ -95,16 +98,27 @@ func (index *Index) Search(ctx context.Context, query string) ([]Result, error) 
 	return append(entityResults, documentResults...), nil
 }
 
+// scopeFilter returns a check for entity references. With an empty system every entity passes.
+// Otherwise entities of that system and entities outside systems (domains, systems, users,
+// groups) pass, as the search dialog showed them before the filter moved to the server.
+func (index *Index) scopeFilter(system string) func(ref string) bool {
+	if system == "" {
+		return func(string) bool { return true }
+	}
+	return func(ref string) bool {
+		entity, ok := index.catalog.Find(ref)
+		return ok && (entity.System == "" || strings.EqualFold(entity.System, system))
+	}
+}
+
 func (index *Index) current(ctx context.Context) ([]document, error) {
 	index.mu.Lock()
 	defer index.mu.Unlock()
-	signature, err := markdownSignature(ctx, index.root)
-	if err != nil {
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if signature != index.signature || index.documents == nil {
+	if index.documents == nil {
 		index.documents = index.build()
-		index.signature = signature
 	}
 	return index.documents, nil
 }
@@ -152,9 +166,12 @@ func (index *Index) build() []document {
 	return documents
 }
 
-func (index *Index) searchEntities(tokens []string) []Result {
+func (index *Index) searchEntities(tokens []string, inScope func(ref string) bool) []Result {
 	results := make([]Result, 0)
 	for _, entity := range index.catalog.Entities {
+		if !inScope(entity.Ref) {
+			continue
+		}
 		name := normalize(entity.Metadata.Name)
 		details := normalize(entity.Metadata.Title + " " + entity.Metadata.Description)
 		specType, _ := entity.Spec["type"].(string)
@@ -288,37 +305,6 @@ func flattenNav(nodes []docs.NavNode) []docs.NavNode {
 		result = append(result, flattenNav(node.Children)...)
 	}
 	return result
-}
-
-// markdownSignature hashes paths, sizes and modification times of documentation files, so
-// the index is rebuilt only after a change on disk.
-func markdownSignature(ctx context.Context, root string) (uint64, error) {
-	hash := fnv.New64a()
-	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if walkErr != nil {
-			return walkErr
-		}
-		if entry.IsDir() {
-			if path != root && strings.HasPrefix(entry.Name(), ".") {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		extension := strings.ToLower(filepath.Ext(entry.Name()))
-		if extension != ".md" && extension != ".yml" && extension != ".yaml" {
-			return nil
-		}
-		info, err := entry.Info()
-		if err != nil {
-			return err
-		}
-		_, _ = fmt.Fprintf(hash, "%s|%d|%d\n", path, info.Size(), info.ModTime().UnixNano())
-		return nil
-	})
-	return hash.Sum64(), err
 }
 
 // normalize lowercases text and treats «ё» as «е», so Russian queries match both spellings.

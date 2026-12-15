@@ -32,4 +32,7 @@ export type SearchResult = {
   score: number;
 };
 
-export type CatalogResponse = { entities: Entity[] };
+/** A catalog file that the server skipped because it could not be read or parsed. */
+export type CatalogProblem = { path: string; message: string };
+
+export type CatalogResponse = { entities: Entity[]; problems?: CatalogProblem[] };

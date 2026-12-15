@@ -80,16 +80,27 @@ spec:
 	}
 }
 
-func TestScanReturnsMalformedYAMLError(t *testing.T) {
+func TestScanSkipsMalformedYAMLAndReportsProblem(t *testing.T) {
 	root := t.TempDir()
 	writeCatalogFixture(t, root, "broken/catdoc.yaml", "kind: [Component\nmetadata: {}\n")
+	writeCatalogFixture(t, root, "good/catdoc.yaml", "kind: Component\nmetadata:\n  name: good-service\n")
 
-	_, err := Scan(root)
-	if err == nil {
-		t.Fatal("Scan() returned no error for malformed YAML")
+	catalog, err := Scan(root)
+	if err != nil {
+		t.Fatalf("Scan() returned an error for one malformed file: %v", err)
 	}
-	if !strings.Contains(err.Error(), "broken/catdoc.yaml") {
-		t.Errorf("Scan() error = %q, want source path in error", err)
+	if _, found := catalog.Find("component:good-service"); !found {
+		t.Error("Scan() skipped a valid catalog file next to a malformed one")
+	}
+	if len(catalog.Problems) != 1 {
+		t.Fatalf("Scan() problems = %v, want one problem", catalog.Problems)
+	}
+	problem := catalog.Problems[0]
+	if problem.Path != "broken/catdoc.yaml" {
+		t.Errorf("problem path = %q, want path relative to the documentation root", problem.Path)
+	}
+	if problem.Message == "" || strings.Contains(problem.Message, root) {
+		t.Errorf("problem message = %q, want an error text without the absolute root", problem.Message)
 	}
 }
 

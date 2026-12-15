@@ -1,7 +1,7 @@
 package catalog
 
 import (
-	"fmt"
+	"errors"
 	"io"
 	"io/fs"
 	"log"
@@ -19,11 +19,22 @@ import (
 // directory above the entity that contains a System. The domain of a system is taken from
 // spec.domain or from the nearest directory with a Domain. Entity names only have to be unique
 // inside their system, so "kafka" or "wallet-api" may exist in several systems.
+//
+// A catdoc.yaml that cannot be read or parsed, or a directory that cannot be listed, does not stop
+// the scan: the file is skipped and recorded in Problems, every other file is still read. Scan
+// returns an error only when the documentation root itself cannot be read.
 func Scan(root string) (*Catalog, error) {
-	catalog := &Catalog{Entities: make([]Entity, 0), byRef: make(map[string]int)}
+	catalog := &Catalog{Entities: make([]Entity, 0), Problems: make([]Problem, 0), byRef: make(map[string]int)}
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
-			return walkErr
+			if path == root {
+				return walkErr
+			}
+			catalog.addProblem(root, path, walkErr)
+			if entry != nil && entry.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
 		}
 		if entry.IsDir() {
 			if path != root && strings.HasPrefix(entry.Name(), ".") {
@@ -36,7 +47,8 @@ func Scan(root string) (*Catalog, error) {
 		}
 		entities, err := readEntities(root, path)
 		if err != nil {
-			return fmt.Errorf("read %s: %w", path, err)
+			catalog.addProblem(root, path, err)
+			return nil
 		}
 		catalog.Entities = append(catalog.Entities, entities...)
 		return nil
@@ -56,6 +68,27 @@ func Scan(root string) (*Catalog, error) {
 	}
 	catalog.buildRelations()
 	return catalog, nil
+}
+
+// addProblem records a file or directory that could not be read, with its path relative to the
+// documentation root.
+func (c *Catalog) addProblem(root, path string, err error) {
+	relative, relErr := filepath.Rel(root, path)
+	if relErr != nil {
+		relative = path
+	}
+	log.Printf("catalog: skipped %s: %v", filepath.ToSlash(relative), err)
+	c.Problems = append(c.Problems, Problem{Path: filepath.ToSlash(relative), Message: problemMessage(err)})
+}
+
+// problemMessage returns an error text without the absolute path of the documentation root, so
+// the server layout is not shown to readers.
+func problemMessage(err error) string {
+	var pathErr *fs.PathError
+	if errors.As(err, &pathErr) {
+		return pathErr.Op + ": " + pathErr.Err.Error()
+	}
+	return err.Error()
 }
 
 func readEntities(root, path string) ([]Entity, error) {

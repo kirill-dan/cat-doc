@@ -1,10 +1,15 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import { specString } from '../catalog';
 import { useI18n } from '../i18n';
 import type { Entity } from '../types';
 import CodeBlock from './CodeBlock';
+import LoadBoundary, { useRetryableLazy } from './LoadBoundary';
 
-const SwaggerView = lazy(() => import('./SwaggerView'));
+/**
+ * Loads the Swagger UI module.
+ * @returns The Swagger UI module.
+ */
+const loadSwaggerView = () => import('./SwaggerView');
 
 /**
  * Detects the language of an API contract source for highlighting.
@@ -31,6 +36,7 @@ const DefinitionView = ({ entity }: { entity: Entity }) => {
   const [mode, setMode] = useState<'ui' | 'source'>(isOpenApi ? 'ui' : 'source');
   const [source, setSource] = useState<string | null>(null);
   const [error, setError] = useState('');
+  const [SwaggerView, retrySwaggerView] = useRetryableLazy(loadSwaggerView);
   const definitionUrl = `/api/definition?entity=${encodeURIComponent(entity.ref)}`;
   const definitionSpec = entity.spec?.definition;
   const declared = typeof definitionSpec === 'object' && definitionSpec !== null ? (definitionSpec as Record<string, unknown>)['$text'] : '';
@@ -64,7 +70,9 @@ const DefinitionView = ({ entity }: { entity: Entity }) => {
       </div>}
     </div>
     {mode === 'ui' && isOpenApi
-      ? <Suspense fallback={<div className="loading-block">{t('definition.loadingUi')}</div>}><SwaggerView url={definitionUrl} /></Suspense>
+      ? <LoadBoundary message={t('load.swaggerFailed')} onRetry={retrySwaggerView} resetKeys={[entity.ref]}>
+        <Suspense fallback={<div className="loading-block">{t('definition.loadingUi')}</div>}><SwaggerView url={definitionUrl} /></Suspense>
+      </LoadBoundary>
       : error ? <div className="notice">{t('definition.error', { error })}</div>
         : source === null ? <div className="loading-block">{t('definition.loading')}</div>
           : <CodeBlock code={source} language={contractLanguage(source, type)} />}

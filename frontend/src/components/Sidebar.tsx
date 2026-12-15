@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { buildCatalogTree, treeAncestors, type TreeNode } from '../catalog';
 import { useI18n } from '../i18n';
 import type { Entity } from '../types';
@@ -9,12 +9,19 @@ type SidebarProps = {
   selectedEntityRef: string;
   open: boolean;
   collapsed: boolean;
+  width: number | null;
   onSelectEntity: (entity: Entity) => void;
   onHome: () => void;
   onClose: () => void;
+  onResize: (width: number) => void;
+  onResetWidth: () => void;
 };
 
 const storageKey = 'catdoc.menuTree';
+
+const minWidth = 224;
+const maxWidth = 640;
+const keyboardStep = 16;
 
 const kindBadges: Record<string, string> = { Component: 'C', Resource: 'R', API: 'API', System: 'S', Domain: 'D', Group: 'G', User: 'U' };
 
@@ -31,6 +38,14 @@ const loadTreeState = (): Record<string, boolean> => {
 };
 
 /**
+ * Limits a sidebar width to the allowed range: at least 224px and at most 640px or half of the
+ * window, whichever is smaller.
+ * @param value Requested width in pixels.
+ * @returns Width in pixels within the allowed range.
+ */
+const clampWidth = (value: number): number => Math.round(Math.min(Math.max(value, minWidth), Math.max(minWidth, Math.min(maxWidth, window.innerWidth / 2))));
+
+/**
  * Keeps tree nodes that match a query or contain matching nodes.
  * @param nodes Tree nodes.
  * @param query Lowercase query.
@@ -45,31 +60,43 @@ const filterTree = (nodes: TreeNode[], query: string): TreeNode[] => nodes.flatM
 
 /**
  * Renders the catalog tree: domains, systems, categories and entities.
- * On wide screens the sidebar can be hidden completely, so that the content takes the full width.
- * @param props Catalog data, selection, open and hidden state, and callbacks.
+ * On wide screens the sidebar can be hidden completely, so that the content takes the full width,
+ * and its width can be changed by dragging the right edge.
+ * @param props Catalog data, selection, open, hidden state and width, and callbacks.
  * @returns The sidebar navigation.
  */
-const Sidebar = ({ entities, selectedEntityRef, open, collapsed, onSelectEntity, onHome, onClose }: SidebarProps) => {
+const Sidebar = ({ entities, selectedEntityRef, open, collapsed, width, onSelectEntity, onHome, onClose, onResize, onResetWidth }: SidebarProps) => {
   const { t } = useI18n();
   const [treeState, setTreeState] = useState<Record<string, boolean>>(loadTreeState);
   const [filter, setFilter] = useState('');
   const [clickedKey, setClickedKey] = useState('');
   const navRef = useRef<HTMLElement | null>(null);
+  const asideRef = useRef<HTMLElement | null>(null);
+  const drag = useRef<{ startX: number; startWidth: number; width: number } | null>(null);
   const pendingReveal = useRef(false);
   const tree = useMemo(() => buildCatalogTree(entities, t), [entities, t]);
   const query = filter.trim().toLowerCase();
   const visibleTree = useMemo(() => query ? filterTree(tree, query) : tree, [tree, query]);
-  const ancestorPath = useMemo(() => treeAncestors(tree, selectedEntityRef, clickedKey), [tree, selectedEntityRef, clickedKey]);
+  // The path to the previous selection decides where an entity that appears in several places is
+  // shown after a navigation that did not come from the menu.
+  const previousPath = useRef<string[]>([]);
+  const ancestorPath = useMemo(() => treeAncestors(tree, selectedEntityRef, clickedKey, previousPath.current), [tree, selectedEntityRef, clickedKey]);
   const ancestors = useMemo(() => new Set(ancestorPath), [ancestorPath]);
   const activeKey = ancestorPath[ancestorPath.length - 1] ?? '';
 
   useEffect(() => {
+    if (ancestorPath.length > 0) previousPath.current = ancestorPath;
+  }, [ancestorPath]);
+
+  useEffect(() => {
     if (ancestors.size === 0) return;
+    // Branches opened on the way to a selected entity stay open after the selection moves on, so
+    // rows above the selection do not shift. Only the reader collapses them.
     setTreeState((state) => {
-      const collapsed = [...ancestors].filter((key) => state[key] === false);
-      if (collapsed.length === 0) return state;
+      const closed = [...ancestors].filter((key) => state[key] !== true);
+      if (closed.length === 0) return state;
       const next = { ...state };
-      collapsed.forEach((key) => { delete next[key]; });
+      closed.forEach((key) => { next[key] = true; });
       return next;
     });
   }, [ancestors]);
@@ -107,6 +134,59 @@ const Sidebar = ({ entities, selectedEntityRef, open, collapsed, onSelectEntity,
       // The tree state is a convenience and can stay in memory only.
     }
   }, [treeState]);
+
+  /**
+   * Starts dragging the right edge of the sidebar.
+   * @param event Pointer event on the resize handle.
+   * @returns void
+   */
+  const startResize = (event: PointerEvent<HTMLDivElement>): void => {
+    if (event.button !== 0 || !asideRef.current) return;
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    const startWidth = asideRef.current.getBoundingClientRect().width;
+    drag.current = { startX: event.clientX, startWidth, width: startWidth };
+    document.body.classList.add('sidebar-resizing');
+  };
+
+  /**
+   * Changes the sidebar width while the edge is dragged. The width goes straight to the CSS
+   * variable, so that the application does not re-render on every pointer move.
+   * @param event Pointer move event.
+   * @returns void
+   */
+  const moveResize = (event: PointerEvent<HTMLDivElement>): void => {
+    if (!drag.current) return;
+    drag.current.width = clampWidth(drag.current.startWidth + event.clientX - drag.current.startX);
+    document.documentElement.style.setProperty('--sidebar-w', `${drag.current.width}px`);
+  };
+
+  /**
+   * Finishes dragging and saves the new width when the edge was moved.
+   * @param event Pointer up or cancel event.
+   * @returns void
+   */
+  const endResize = (event: PointerEvent<HTMLDivElement>): void => {
+    if (!drag.current) return;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+    document.body.classList.remove('sidebar-resizing');
+    const { startWidth, width: finalWidth } = drag.current;
+    drag.current = null;
+    // A click without movement keeps the default width instead of saving it.
+    if (finalWidth !== startWidth) onResize(finalWidth);
+  };
+
+  /**
+   * Changes the sidebar width with the left and right arrow keys.
+   * @param event Keyboard event on the resize handle.
+   * @returns void
+   */
+  const resizeWithKeyboard = (event: KeyboardEvent<HTMLDivElement>): void => {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    event.preventDefault();
+    const current = asideRef.current?.getBoundingClientRect().width ?? width ?? minWidth;
+    onResize(clampWidth(current + (event.key === 'ArrowRight' ? keyboardStep : -keyboardStep)));
+  };
 
   /**
    * Returns whether a node is expanded: nodes on the way to the selected entity and top-level
@@ -180,7 +260,7 @@ const Sidebar = ({ entities, selectedEntityRef, open, collapsed, onSelectEntity,
 
   return <>
     <div className={`sidebar-backdrop ${open ? 'visible' : ''}`} onClick={onClose} />
-    <aside className={`sidebar ${open ? 'open' : ''} ${collapsed ? 'collapsed' : ''}`} aria-label={t('sidebar.label')}>
+    <aside ref={asideRef} className={`sidebar ${open ? 'open' : ''} ${collapsed ? 'collapsed' : ''}`} aria-label={t('sidebar.label')}>
       <div className="sidebar-top">
         <button className={`sidebar-home ${selectedEntityRef ? '' : 'active'}`} onClick={onHome}><Icon name="graph" size={15} />{t('sidebar.overview')}</button>
         <div className="filter-field">
@@ -193,6 +273,25 @@ const Sidebar = ({ entities, selectedEntityRef, open, collapsed, onSelectEntity,
         {visibleTree.map((node) => renderNode(node, 0))}
         {visibleTree.length === 0 && <div className="sidebar-empty">{t('sidebar.empty')}</div>}
       </nav>
+      <div
+        className="sidebar-resizer"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label={t('sidebar.resize')}
+        aria-valuenow={width ?? undefined}
+        aria-valuemin={minWidth}
+        aria-valuemax={maxWidth}
+        title={t('sidebar.resize')}
+        tabIndex={0}
+        onPointerDown={startResize}
+        onPointerMove={moveResize}
+        onPointerUp={endResize}
+        onPointerCancel={endResize}
+        onDoubleClick={onResetWidth}
+        onKeyDown={resizeWithKeyboard}
+      >
+        <span className="sidebar-grip"><Icon name="grip" size={12} /></span>
+      </div>
     </aside>
   </>;
 };

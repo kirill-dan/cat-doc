@@ -134,6 +134,31 @@ const byName = (entities: Entity[]): Entity[] => [...entities].sort((left, right
 const typeOf = (entity: Entity): string => specString(entity, 'type') || 'other';
 
 /**
+ * Returns the name of a parent resource as the menu shows it: its title, or its description, or
+ * its name, without a project tag such as "[Demo]".
+ * @param resource Parent resource, for example a database or a broker.
+ * @returns Readable resource name.
+ */
+export const resourceTitle = (resource: Entity): string => stripProjectTag(resource.metadata.title || resource.metadata.description || resource.metadata.name);
+
+/**
+ * Finds the parent resource of a resource: the resource it depends on, such as the database of a
+ * table or the broker of a topic.
+ * @param entity Catalog entity.
+ * @param entities Catalog entities.
+ * @returns Parent resource, or undefined for other entities and standalone resources.
+ */
+export const parentResource = (entity: Entity, entities: Entity[]): Entity | undefined => {
+  if (entity.kind !== 'Resource') return undefined;
+  const byRef = new Map(entities.map((candidate) => [candidate.ref, candidate]));
+  for (const relation of entity.relations) {
+    const target = relation.type === 'dependsOn' ? byRef.get(relation.targetRef) : undefined;
+    if (target?.kind === 'Resource' && target.ref !== entity.ref) return target;
+  }
+  return undefined;
+};
+
+/**
  * Groups entities into categories: components by type, APIs by contract type, resources by their
  * parent resource (standalone resources by type) and every other kind by kind.
  * @param entities Entities to group.
@@ -181,7 +206,7 @@ export const buildMenuGroups = (entities: Entity[], t: Translate, keyPrefix = ''
     const parentRefs = new Set(parentOf.values());
     const subgroups: MenuGroup[] = byName(resources.filter((entity) => parentRefs.has(entity.ref))).map((parent) => ({
       key: `${keyPrefix}resource-${parent.ref}`,
-      title: stripProjectTag(parent.metadata.title || parent.metadata.description || parent.metadata.name),
+      title: resourceTitle(parent),
       entities: [parent, ...byName(resources.filter((entity) => parentOf.get(entity.ref) === parent.ref))],
       subgroups: [],
     }));
@@ -195,6 +220,45 @@ export const buildMenuGroups = (entities: Entity[], t: Translate, keyPrefix = ''
   const otherKinds = [...new Set(entities.map((entity) => entity.kind))].filter((kind) => !['Component', 'API', 'Resource'].includes(kind)).sort();
   for (const kind of otherKinds) {
     groups.push({ key: `${keyPrefix}kind-${kind}`, title: kindTitle(kind, t), entities: byName(entities.filter((entity) => entity.kind === kind)), subgroups: [] });
+  }
+  return groups;
+};
+
+/**
+ * Returns the entities an entity owns, by its ownerOf relations.
+ * @param entity Owner: a user or a group.
+ * @param entities Catalog entities.
+ * @returns Owned entities.
+ */
+export const ownedEntities = (entity: Entity, entities: Entity[]): Entity[] => {
+  const byRef = new Map(entities.map((candidate) => [candidate.ref, candidate]));
+  const refs = new Set(entity.relations.filter((relation) => relation.type === 'ownerOf').map((relation) => relation.targetRef));
+  return [...refs].map((ref) => byRef.get(ref)).filter((candidate): candidate is Entity => Boolean(candidate));
+};
+
+/**
+ * Groups the entities an entity owns by system: one group per system, ordered by name, and one
+ * group for entities outside systems at the end. Inside a group entities are split into the same
+ * categories as in the menu.
+ * @param entity Owner: a user or a group.
+ * @param entities Catalog entities.
+ * @param t Translate function.
+ * @returns Owned entity groups.
+ */
+export const ownedGroups = (entity: Entity, entities: Entity[], t: Translate): MenuGroup[] => {
+  const bySystem = new Map<string, Entity[]>();
+  for (const owned of ownedEntities(entity, entities)) {
+    const system = owned.kind === 'System' ? owned.metadata.name.toLowerCase() : owned.system ?? '';
+    bySystem.set(system, [...(bySystem.get(system) ?? []), owned]);
+  }
+  const systems = [...bySystem.keys()].filter(Boolean).sort();
+  const groups = systems.map((name): MenuGroup => {
+    const system = entities.find((candidate) => candidate.kind === 'System' && candidate.metadata.name.toLowerCase() === name);
+    return { key: `${entity.ref}|owned|${name}`, title: system ? entityLabel(system) : name, entities: [], subgroups: buildMenuGroups(bySystem.get(name) ?? [], t, `${entity.ref}|owned|${name}|`) };
+  });
+  const outside = bySystem.get('') ?? [];
+  if (outside.length > 0) {
+    groups.push({ key: `${entity.ref}|owned|`, title: t('owned.outside'), entities: [], subgroups: buildMenuGroups(outside, t, `${entity.ref}|owned||`) });
   }
   return groups;
 };
@@ -415,16 +479,31 @@ export const buildCatalogTree = (entities: Entity[], t: Translate): TreeNode[] =
 };
 
 /**
+ * Counts the leading keys two tree paths share.
+ * @param left First path.
+ * @param right Second path.
+ * @returns Number of shared leading keys.
+ */
+const sharedPrefix = (left: string[], right: string[]): number => {
+  let length = 0;
+  while (length < left.length && length < right.length && left[length] === right[length]) length += 1;
+  return length;
+};
+
+/**
  * Finds the keys of all tree nodes on the way to an entity. An entity can appear in several
- * places of the tree (a shared resource under every component that uses it); the place with the
- * preferred node key wins, otherwise the place where the entity is registered in the catalog
- * (outside component structures) is used.
+ * places of the tree (an API under the component that provides it and in the API section of the
+ * system, a shared resource under every component that uses it). The place the user clicked wins;
+ * otherwise the place closest to the previous selection, so a link from a component page to its
+ * API keeps the menu at that component; otherwise the place where the entity is registered in the
+ * catalog (outside component structures).
  * @param nodes Tree nodes.
  * @param ref Entity reference.
  * @param preferredKey Key of the node the user clicked last.
+ * @param previousPath Keys of the path to the previous selection.
  * @returns Keys of ancestor nodes, or an empty list when the entity is not in the tree.
  */
-export const treeAncestors = (nodes: TreeNode[], ref: string, preferredKey = ''): string[] => {
+export const treeAncestors = (nodes: TreeNode[], ref: string, preferredKey = '', previousPath: string[] = []): string[] => {
   /**
    * Collects all paths to the entity.
    * @param list Nodes to search.
@@ -436,8 +515,16 @@ export const treeAncestors = (nodes: TreeNode[], ref: string, preferredKey = '')
     return [...(node.entity?.ref === ref ? [current] : []), ...collect(node.children, current)];
   });
   const paths = collect(nodes, []);
-  return paths.find((path) => path[path.length - 1] === preferredKey)
-    ?? paths.find((path) => !path[path.length - 1].includes('>'))
+  const clicked = paths.find((path) => path[path.length - 1] === preferredKey);
+  if (clicked) return clicked;
+  if (paths.length > 1 && previousPath.length > 0) {
+    const closeness = paths.map((path) => sharedPrefix(path, previousPath));
+    const best = Math.max(...closeness);
+    const closest = paths.filter((_, index) => closeness[index] === best);
+    if (closest.length === 1) return closest[0];
+    return closest.find((path) => !path[path.length - 1].includes('>')) ?? closest[0];
+  }
+  return paths.find((path) => !path[path.length - 1].includes('>'))
     ?? paths[0]
     ?? [];
 };

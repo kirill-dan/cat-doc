@@ -49,7 +49,7 @@ func renderMarkdown(markdown []byte) ([]byte, error) {
 	if err := markdownParser.Convert([]byte(prepared), &rendered, parser.WithContext(newParserContext())); err != nil {
 		return nil, err
 	}
-	result := diagramPlaceholder.ReplaceAllStringFunc(rendered.String(), func(match string) string {
+	result := diagramPlaceholder.ReplaceAllStringFunc(applyInlineAttributes(rendered.String()), func(match string) string {
 		index, err := strconv.Atoi(diagramPlaceholder.FindStringSubmatch(match)[1])
 		if err != nil || index < 0 || index >= len(diagrams) {
 			return match

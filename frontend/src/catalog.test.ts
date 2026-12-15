@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { buildMenuGroups, componentStructure } from './catalog';
+import { buildMenuGroups, componentStructure, groupSize, ownedGroups, treeAncestors, type TreeNode } from './catalog';
 import type { Translate } from './i18n';
 import type { Entity, Relation } from './types';
 
@@ -87,3 +87,54 @@ const testComponentStructureGroupsAPIsAndTechnologies = (): void => {
 
 test('buildMenuGroups nests resource children under their technology', testMenuGroupsNestResourceChildren);
 test('componentStructure separates APIs and technology resources', testComponentStructureGroupsAPIsAndTechnologies);
+
+/** Checks that owned entities are grouped by system with entities outside systems last.
+ * @returns void
+ */
+const testOwnedGroupsSplitBySystem = (): void => {
+  const system = makeEntity('System', 'demo-system', 'system:demo-system');
+  system.system = undefined;
+  const service = makeEntity('Component', 'catalog-api', 'component:demo-system/catalog-api', { type: 'service' });
+  const guide = makeEntity('Component', 'guide', 'component:guide', { type: 'documentation' });
+  guide.system = undefined;
+  const owner = makeEntity('User', 'alex', 'user:alex', {}, [
+    { type: 'ownerOf', targetRef: guide.ref },
+    { type: 'ownerOf', targetRef: service.ref },
+    { type: 'ownerOf', targetRef: system.ref },
+    { type: 'ownerOf', targetRef: 'component:demo-system/missing' },
+    { type: 'memberOf', targetRef: 'group:team' },
+  ]);
+
+  const groups = ownedGroups(owner, [system, service, guide, owner], translate);
+
+  expect(groups.map((group) => group.title)).toEqual(['demo-system', 'owned.outside']);
+  expect(groups.map(groupSize)).toEqual([2, 1]);
+};
+
+test('ownedGroups splits owned entities by system', testOwnedGroupsSplitBySystem);
+
+/** Checks that an entity shown in several places of the menu is opened next to the previous selection.
+ * @returns void
+ */
+const testTreeAncestorsPrefersPlaceNearPreviousSelection = (): void => {
+  const component = makeEntity('Component', 'backoffice-api', 'component:demo-system/backoffice-api', { type: 'service' });
+  const api = makeEntity('API', 'backoffice-api', 'api:demo-system/backoffice-api', { type: 'openapi' });
+  /** Creates a tree node fixture.
+   * @param key Node key.
+   * @param children Child nodes.
+   * @param entity Entity of the node.
+   * @returns Tree node.
+   */
+  const node = (key: string, children: TreeNode[] = [], entity?: Entity): TreeNode => ({ key, title: key, entity, children, count: children.length });
+  const tree = [node('system', [
+    node('services', [node('component', [node('component>api', [], api)], component)]),
+    node('apis', [node('openapi', [node('api', [], api)])]),
+  ])];
+
+  expect(treeAncestors(tree, api.ref, '', ['system', 'services', 'component'])).toEqual(['system', 'services', 'component', 'component>api']);
+  expect(treeAncestors(tree, api.ref, '', ['system', 'apis'])).toEqual(['system', 'apis', 'openapi', 'api']);
+  expect(treeAncestors(tree, api.ref, 'component>api', ['system', 'apis'])).toEqual(['system', 'services', 'component', 'component>api']);
+  expect(treeAncestors(tree, api.ref)).toEqual(['system', 'apis', 'openapi', 'api']);
+};
+
+test('treeAncestors prefers the place next to the previous selection', testTreeAncestorsPrefersPlaceNearPreviousSelection);

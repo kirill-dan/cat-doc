@@ -1,6 +1,6 @@
 import type { Entity } from './types';
 
-export type RouteTab = 'docs' | 'definition' | 'relations' | 'contents';
+export type RouteTab = 'docs' | 'definition' | 'relations' | 'contents' | 'owned';
 
 /**
  * Application route. An empty entityRef means the home page. A null tab means the default tab of
@@ -9,7 +9,7 @@ export type RouteTab = 'docs' | 'definition' | 'relations' | 'contents';
  */
 export type AppRoute = { entityRef: string; tab: RouteTab | null; document: string };
 
-const tabs: RouteTab[] = ['docs', 'definition', 'relations', 'contents'];
+const tabs: RouteTab[] = ['docs', 'definition', 'relations', 'contents', 'owned'];
 
 /**
  * Converts a documentation page path to its URL slug.
@@ -41,6 +41,57 @@ export const entityUrl = (entity: Entity, tab: RouteTab | null = null, document 
   if (tab !== 'docs') return `${base}/${tab}`;
   const slug = encodePath(document);
   return slug ? `${base}/docs/${slug}` : `${base}/docs`;
+};
+
+// Must match blockedExtensions in backend/internal/router/build.go. Diagram sources are blocked
+// because pages show them as SVG rendered by Kroki; images are always allowed.
+const blockedExtensions = new Set([
+  '.md', '.markdown', '.yaml', '.yml', '.env', '.toml', '.ini', '.conf', '.cfg', '.properties',
+  '.d2', '.puml', '.plantuml', '.pu', '.iuml', '.mmd', '.mermaid', '.dot', '.gv',
+]);
+
+/**
+ * Checks whether a documentation file may be downloaded, by the same rule as the server: it has
+ * an extension, the extension is not blocked and no part of the path is hidden.
+ * @param path File path relative to the documentation folder of an entity.
+ * @returns Whether the server gives the file out.
+ */
+export const isDownloadable = (path: string): boolean => {
+  const segments = path.split('/');
+  if (segments.some((segment) => !segment || segment.startsWith('.'))) return false;
+  const name = segments[segments.length - 1];
+  const dot = name.lastIndexOf('.');
+  return dot > 0 && !blockedExtensions.has(name.slice(dot).toLowerCase());
+};
+
+/** Where a relative file reference of a documentation page leads. */
+export type AttachmentLink = { kind: 'attachment'; url: string } | { kind: 'blocked' };
+
+/**
+ * Converts a relative reference from a documentation page to a file, such as an image or a
+ * presentation, to its catalog address "/catalog/{entity}/docs/{file}". References to pages,
+ * folders, anchors and external addresses are not attachments.
+ * @param reference Value of a src or href attribute.
+ * @param pagePath Page path relative to the documentation root.
+ * @param siteRoot Docs directory of the entity relative to the documentation root; empty while it is unknown.
+ * @param entityPath Catalog path of the entity.
+ * @returns Attachment address, a blocked file, or null for other references.
+ */
+export const attachmentLink = (reference: string, pagePath: string, siteRoot: string, entityPath: string): AttachmentLink | null => {
+  const value = reference.trim();
+  if (!siteRoot || !value || value.startsWith('#') || value.startsWith('/') || /^[a-z][a-z0-9+.-]*:/i.test(value)) return null;
+  const pathPart = value.split(/[?#]/)[0];
+  const lastSegment = pathPart.split('/').pop() ?? '';
+  if (!lastSegment.includes('.') || /\.md$/i.test(pathPart)) return null;
+  let resolved = '';
+  try {
+    resolved = decodeURIComponent(new URL(pathPart, `http://catdoc.local/${pagePath}`).pathname.replace(/^\//, ''));
+  } catch {
+    return { kind: 'blocked' };
+  }
+  const inside = siteRoot === '.' ? resolved : resolved.startsWith(`${siteRoot}/`) ? resolved.slice(siteRoot.length + 1) : '';
+  if (!inside || !isDownloadable(inside)) return { kind: 'blocked' };
+  return { kind: 'attachment', url: `/catalog/${encodePath(entityPath)}/docs/${inside.split('/').map(encodeURIComponent).join('/')}` };
 };
 
 /**
