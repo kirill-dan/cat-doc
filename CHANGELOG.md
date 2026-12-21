@@ -2,6 +2,12 @@
 
 This changelog follows the application version in the root `VERSION` file. Dates below are commit dates, not release publication dates.
 
+## 0.3.1
+
+### 2026-12-21
+
+- Headings in Markdown blocks of D2 diagrams use the fixed color `#0A0F25` instead of the document heading color.
+
 ## 0.3.0
 
 ### 2026-12-15

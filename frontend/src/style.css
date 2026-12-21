@@ -518,6 +518,7 @@ button.home-panel-title:hover h2 { color: var(--accent-text); }
 .catdoc-diagram.rendered { cursor: zoom-in; }
 .diagram-svg { display: flex; justify-content: center; padding: 1rem; overflow: auto; }
 .diagram-svg svg { max-width: 100%; height: auto; }
+.diagram-svg .md :is(h1, h2, h3, h4, h5, h6) { color: #0A0F25; }
 .diagram-zoom {
   position: absolute; top: 0.5rem; right: 0.5rem; display: grid; place-items: center; width: 2rem; height: 2rem; border: 1px solid #d1d8e3;
   border-radius: var(--radius-sm); background: rgba(255, 255, 255, 0.92); color: #485569; opacity: 0; transition: opacity 0.15s;
